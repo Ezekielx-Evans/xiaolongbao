@@ -296,8 +296,33 @@ class AppScanner(private val context: Context) {
      * 根据名称模糊搜索包名 (兼容旧接口)
      */
     fun findPackage(query: String): String? {
-        val results = searchApps(query, topK = 1)
-        return results.firstOrNull()?.app?.packageName
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.isEmpty()) return null
+
+        // 1) 先用现有缓存做智能搜索
+        searchApps(normalizedQuery, topK = 1, includeSystem = true)
+            .firstOrNull()
+            ?.let { return it.app.packageName }
+
+        // 2) 兼容常见输入变体（空格/大小写/包名段）
+        val lowerQuery = normalizedQuery.lowercase()
+        val compactQuery = lowerQuery.replace(Regex("[^a-z0-9\\u4e00-\\u9fa5]"), "")
+        getApps().firstOrNull { app ->
+            val lowerName = app.appName.lowercase()
+            val lowerPackage = app.packageName.lowercase()
+            lowerName.contains(lowerQuery) ||
+                    lowerName.replace(Regex("[^a-z0-9\\u4e00-\\u9fa5]"), "").contains(compactQuery) ||
+                    lowerPackage.contains(lowerQuery) ||
+                    lowerPackage.split(".").any { it == lowerQuery || it.contains(lowerQuery) }
+        }?.let { return it.packageName }
+
+        // 3) 兜底：缓存可能过期（新安装/刚更新），强制刷新后再搜一遍
+        refreshApps()
+        searchApps(normalizedQuery, topK = 1, includeSystem = true)
+            .firstOrNull()
+            ?.let { return it.app.packageName }
+
+        return null
     }
 
     /**

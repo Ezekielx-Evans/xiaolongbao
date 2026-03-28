@@ -376,9 +376,21 @@ class MobileAgent(
                 }
 
                 // 7. 执行动作
+                // 注意：悬浮窗覆盖在最上层，若不隐藏可能会吞掉点击（例如目标在右上角搜索按钮）
+                // 导致看起来“打开应用后不动”。执行输入/点击类动作前先临时隐藏，动作后恢复。
                 log("执行动作: ${action.type}")
                 OverlayService.update("${action.type}: ${executorResult.description.take(15)}...")
+                val shouldHideOverlayDuringAction = action.type in setOf(
+                    "click", "double_tap", "long_press", "swipe", "type", "system_button"
+                )
+                if (shouldHideOverlayDuringAction) {
+                    OverlayService.setVisible(false)
+                    delay(80)
+                }
                 executeAction(action, infoPool)
+                if (shouldHideOverlayDuringAction) {
+                    OverlayService.setVisible(true)
+                }
                 infoPool.lastAction = action
 
                 // 立即记录执行步骤（outcome 暂时为 "?" 表示进行中）
