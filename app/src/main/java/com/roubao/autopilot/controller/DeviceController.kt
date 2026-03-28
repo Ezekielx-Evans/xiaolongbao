@@ -31,6 +31,8 @@ class DeviceController(private val context: Context? = null) {
     companion object {
         // 使用 /data/local/tmp，shell 用户有权限访问
         private const val SCREENSHOT_PATH = "/data/local/tmp/autopilot_screen.png"
+        private const val DEFAULT_COMMAND_TIMEOUT_MS = 8_000L
+        private const val APP_LAUNCH_TIMEOUT_MS = 4_000L
     }
 
     private var shellService: IShellService? = null
@@ -147,7 +149,14 @@ class DeviceController(private val context: Context? = null) {
             val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
             val reader = BufferedReader(InputStreamReader(process.inputStream))
             val output = reader.readText()
-            process.waitFor()
+            val finished = process.waitFor(DEFAULT_COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                process.destroy()
+                process.destroyForcibly()
+                println("[DeviceController] Local command timeout: $command")
+                reader.close()
+                return "Error: command timeout (${DEFAULT_COMMAND_TIMEOUT_MS}ms)"
+            }
             reader.close()
             output
         } catch (e: Exception) {
@@ -161,7 +170,16 @@ class DeviceController(private val context: Context? = null) {
      */
     private fun exec(command: String): String {
         return try {
-            shellService?.exec(command) ?: execLocal(command)
+            shellService?.exec(command, DEFAULT_COMMAND_TIMEOUT_MS) ?: execLocal(command)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            execLocal(command)
+        }
+    }
+
+    private fun exec(command: String, timeoutMs: Long): String {
+        return try {
+            shellService?.exec(command, timeoutMs) ?: execLocal(command)
         } catch (e: Exception) {
             e.printStackTrace()
             execLocal(command)
@@ -525,9 +543,28 @@ class DeviceController(private val context: Context? = null) {
             }
         }
 
-        // 使用 monkey 命令启动应用 (最可靠)
-        val result = exec("monkey -p $finalPackage -c android.intent.category.LAUNCHER 1 2>/dev/null")
+        // 如果目标应用已经在前台，直接跳过，避免重复执行打开动作
+        val currentPackage = getForegroundPackage()
+        if (currentPackage == finalPackage) {
+            println("[DeviceController] openApp skipped, already foreground: $finalPackage")
+            return
+        }
+
+        // 使用 monkey 命令启动应用 (最可靠)，并设置较短超时避免一步卡住
+        val result = exec(
+            "monkey -p $finalPackage -c android.intent.category.LAUNCHER 1 2>/dev/null",
+            APP_LAUNCH_TIMEOUT_MS
+        )
         println("[DeviceController] openApp: $appNameOrPackage -> $finalPackage, result: $result")
+    }
+
+    /**
+     * 获取当前前台应用包名
+     */
+    fun getForegroundPackage(): String? {
+        val output = exec("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'")
+        val packageRegex = Regex("([a-zA-Z0-9_\\.]+)/(?:[a-zA-Z0-9_\\.$]+)")
+        return packageRegex.find(output)?.groupValues?.getOrNull(1)
     }
 
     /**

@@ -2,5 +2,5 @@ package com.roubao.autopilot;
 
 interface IShellService {
     void destroy() = 16777114;
-    String exec(String command) = 1;
+    String exec(String command, long timeoutMs) = 1;
 }

@@ -14,16 +14,23 @@ class ShellService : IShellService.Stub() {
         exitProcess(0)
     }
 
-    override fun exec(command: String): String {
+    override fun exec(command: String, timeoutMs: Long): String {
         return try {
             val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
             val reader = BufferedReader(InputStreamReader(process.inputStream))
             val errorReader = BufferedReader(InputStreamReader(process.errorStream))
+            val timeout = timeoutMs.coerceIn(500L, 30_000L)
+            val finished = process.waitFor(timeout, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!finished) {
+                process.destroy()
+                process.destroyForcibly()
+                reader.close()
+                errorReader.close()
+                return "Error: command timeout (${timeout}ms)"
+            }
 
             val output = reader.readText()
             val error = errorReader.readText()
-
-            process.waitFor()
             reader.close()
             errorReader.close()
 
